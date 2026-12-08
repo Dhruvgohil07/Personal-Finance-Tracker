@@ -28,17 +28,19 @@ filesystem. The launcher, using only the standard library:
 - starts the three as child processes, with the same commands as in
   docker-compose (uvicorn on `0.0.0.0:$PORT`);
 - **exits with 1 as soon as any of them exits, even with 0**, after stopping the
-  other two (SIGTERM, then SIGKILL after 100 s). Render restarts the container.
+  other two (SIGTERM, then SIGKILL for any process still running after the shared
+  grace period). Render restarts the container.
   Otherwise a dead worker would leave a healthy-looking API that never imports
   anything;
 - passes Render's SIGTERM on to the children and exits 0. As PID 1 in a
   container it must install the handler itself, or the stop would wait for Render's
   SIGKILL. A handler is installed before setup as well: a stop during the migrations
   ends them at once, and Postgres rolls back the half-run migration.
-- gives the children 100 s to stop, because on SIGTERM the RQ worker first finishes
-  the import it is running, and on 0.1 CPU that can take a minute. Render waits
-  `maxShutdownDelaySeconds: 120` (default 30) before killing the container; a test
-  reads render.yaml and checks that the grace fits inside it.
+- gives all children a shared 20 s to stop. Render Free rejects
+  `maxShutdownDelaySeconds` and uses its default 30 s window, leaving time for
+  the launcher to kill and reap remaining children. The RQ worker tries to finish
+  its current import on SIGTERM. A longer import can be interrupted, and scheduled
+  cleanup can mark a stale upload failed so the user can retry.
 
 The image is the existing `backend/Dockerfile` (now with `alembic/` and
 `alembic.ini`). Its default command stays the worker, so docker-compose works as

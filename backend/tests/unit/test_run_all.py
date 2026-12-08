@@ -214,17 +214,34 @@ def test_a_service_that_ignores_sigterm_is_killed() -> None:
 
 
 def test_the_stop_grace_fits_inside_renders_shutdown_delay() -> None:
-    """Render SIGKILLs the container after `maxShutdownDelaySeconds`.
-
-    If the launcher's grace were longer, a worker finishing its import would
-    be killed by Render instead of being waited for. Read from render.yaml
-    itself, so changing one without the other fails here.
-    """
+    """The Free Blueprint uses Render's default 30-second shutdown window."""
     render_yaml = (Path(__file__).resolve().parents[3] / "render.yaml").read_text(encoding="utf-8")
-    match = re.search(r"^\s*maxShutdownDelaySeconds:\s*(\d+)", render_yaml, re.MULTILINE)
-    assert match is not None
+    assert re.search(r"^\s*maxShutdownDelaySeconds\s*:", render_yaml, re.MULTILINE) is None
+    assert STOP_GRACE_SECONDS + 10 <= 30
 
-    assert STOP_GRACE_SECONDS + 10 <= int(match.group(1))  # 10 s to spare for the exit itself
+
+def test_children_share_one_shutdown_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    children = {name: FakeChild(stubborn=True) for name in COMMANDS}
+    start, _ = starter(children)
+    times = iter((100.0, 100.0, 105.0, 121.0))
+    monkeypatch.setattr(run_all.time, "monotonic", lambda: next(times))
+    timeouts: list[float] = []
+
+    def wait(timeout: float | None = None) -> int:
+        if timeout is None:
+            return -9
+        timeouts.append(timeout)
+        raise subprocess.TimeoutExpired(cmd="fake", timeout=timeout)
+
+    for child in children.values():
+        monkeypatch.setattr(child, "wait", wait)
+    supervisor = Supervisor(
+        COMMANDS, start, sleep=lambda _: supervisor.request_stop(signal.SIGTERM)
+    )
+
+    assert supervisor.run() == 0
+    assert timeouts == [STOP_GRACE_SECONDS, STOP_GRACE_SECONDS - 5, 0.0]
+    assert all(child.killed for child in children.values())
 
 
 # --- main -----------------------------------------------------------------------
