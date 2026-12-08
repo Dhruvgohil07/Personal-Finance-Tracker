@@ -20,7 +20,7 @@ This launcher is the container's command, and does three things:
 
 When Render stops the container (a deploy, a restart, the free plan's
 spin-down), it sends SIGTERM to this process only; it is passed on to the
-three children, which shut down cleanly.
+three children, which get a shared grace period to shut down.
 
 Only the standard library's `subprocess` is used: no supervisor program to
 install and configure for three commands.
@@ -51,14 +51,10 @@ SETUP_COMMANDS: tuple[tuple[str, list[str]], ...] = (
     ("seed", [PYTHON, "-m", "app.db.seed"]),
 )
 
-# How often the children are checked, and how long they get to stop after
-# SIGTERM before they are killed. On SIGTERM the RQ worker finishes the job
-# it is running (a "warm shutdown"), and an import can take a minute on the
-# free plan's 0.1 CPU, so the grace is generous. It must stay below
-# render.yaml's `maxShutdownDelaySeconds` (120), after which Render kills
-# the whole container; a test checks the two together (review of PR 40).
+# Render Free gives the container 30 seconds after SIGTERM. Leave time
+# after the shared grace period to kill and reap any remaining children.
 POLL_SECONDS = 1.0
-STOP_GRACE_SECONDS = 100.0
+STOP_GRACE_SECONDS = 20.0
 
 # Render passes the port to listen on in $PORT (10000 unless changed).
 PORT_VARIABLE = "PORT"
@@ -180,11 +176,12 @@ class Supervisor:
     def _stop_all(self) -> None:
         """SIGTERM to every child still running, then wait; kill what remains."""
         running = {name: child for name, child in self._children.items() if child.poll() is None}
+        deadline = time.monotonic() + STOP_GRACE_SECONDS
         for child in running.values():
             child.send_signal(signal.SIGTERM)
         for name, child in running.items():
             try:
-                child.wait(timeout=STOP_GRACE_SECONDS)
+                child.wait(timeout=max(0.0, deadline - time.monotonic()))
             except subprocess.TimeoutExpired:
                 log.warning("service_killed", service=name)
                 child.kill()

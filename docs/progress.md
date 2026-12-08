@@ -626,6 +626,10 @@ All ten steps built, reviewed and merged; the acceptance run passed on the real 
     are kept while hidden, and six copies of the submit guard. 402 Vitest tests
 
 ## In progress
+- Step 11 Free-plan fix: Render rejected the Blueprint's custom shutdown delay.
+  Removed that setting and gave the API, worker and scheduler one shared 20-second
+  shutdown deadline inside Render's default 30 seconds. Added regression coverage
+  for the Blueprint and the shared deadline. Hosted verification remains pending.
 - Step 11: Deployment, part 1 (code) done on `phase-3/step-11-deploy`:
   `app/run_all.py` (migrate + seed, then API, worker and scheduler; any exit stops all
   and fails the container; 19 unit tests), Dockerfile with the migrations,
